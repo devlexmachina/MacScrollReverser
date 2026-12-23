@@ -18,6 +18,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
+    private var bubble: StatusBubble?
     private weak var actions: MenuActions?
 
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -34,6 +35,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         self.actions = actions
         super.init()
         buildMenu()
+        bubble = statusItem.button.map { StatusBubble(anchor: $0) }
         refresh(settings: settings, hasPermission: AccessibilityPermission.isGranted)
     }
 
@@ -54,6 +56,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        bubble?.hide()
         refresh(settings: settings, hasPermission: AccessibilityPermission.isGranted)
     }
 
@@ -62,7 +65,8 @@ final class MenuController: NSObject, NSMenuDelegate {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: "ScrollReverser")
         image?.isTemplate = true
         statusItem.button?.image = image
-        statusItem.button?.toolTip = statusLine.title
+        statusItem.button?.setAccessibilityHelp(statusLine.title)
+        bubble?.text = statusLine.title
     }
 
     private func buildMenu() {
