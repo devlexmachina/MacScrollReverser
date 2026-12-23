@@ -2,59 +2,75 @@ import Testing
 @testable import ScrollReverserCore
 
 struct ScrollPolicyTests {
-    private let wheel = ScrollEventTraits(scrollPhase: 0, momentumPhase: 0)
-    private let gesture = ScrollEventTraits(scrollPhase: 2, momentumPhase: 0)
-    private let momentum = ScrollEventTraits(scrollPhase: 0, momentumPhase: 1)
+    @Test("Only a reversed device gets the opposite of the system setting",
+          arguments: [true, false])
+    func reversesRelativeToSystemSetting(systemSetting: Bool) {
+        func natural(_ device: ScrollDevice, _ settings: ReversalSettings) -> Bool {
+            ScrollPolicy.naturalScrolling(for: device, systemSetting: systemSetting, settings: settings)
+        }
+        #expect(natural(.mouse, .defaults) == !systemSetting)
+        #expect(natural(.trackpad, .defaults) == systemSetting)
 
-    @Test("Phaseless event is a mouse wheel")
-    func classifiesPhaselessEventAsMouse() {
-        #expect(ScrollPolicy.classify(wheel) == .mouse)
-    }
-
-    @Test("Any gesture or momentum phase means trackpad",
-          arguments: [(1, 0), (2, 0), (4, 0), (8, 0), (128, 0), (0, 1), (0, 2), (0, 3)])
-    func classifiesPhasedEventsAsTrackpad(scrollPhase: Int64, momentumPhase: Int64) {
-        let traits = ScrollEventTraits(scrollPhase: scrollPhase, momentumPhase: momentumPhase)
-        #expect(ScrollPolicy.classify(traits) == .trackpad)
-    }
-
-    @Test("Defaults reverse only the mouse's vertical axis")
-    func defaultsReverseOnlyMouseVertical() {
-        let settings = ReversalSettings.defaults
-        #expect(ScrollPolicy.inversion(for: wheel, settings: settings)
-                == AxisInversion(vertical: true, horizontal: false))
-        #expect(ScrollPolicy.inversion(for: gesture, settings: settings).isNone)
-        #expect(ScrollPolicy.inversion(for: momentum, settings: settings).isNone)
-    }
-
-    @Test("Mouse horizontal is independent of mouse vertical")
-    func mouseHorizontalIsIndependent() {
-        let settings = ReversalSettings.defaults.with(mouseVertical: false, mouseHorizontal: true)
-        #expect(ScrollPolicy.inversion(for: .mouse, settings: settings)
-                == AxisInversion(vertical: false, horizontal: true))
-    }
-
-    @Test("Trackpad option never touches the horizontal axis")
-    func trackpadVerticalNeverTouchesHorizontal() {
-        let settings = ReversalSettings(mouseVertical: false, mouseHorizontal: true, trackpadVertical: true)
-        #expect(ScrollPolicy.inversion(for: .trackpad, settings: settings)
-                == AxisInversion(vertical: true, horizontal: false))
-    }
-
-    @Test("Everything off means no inversion for any device")
-    func allOffMeansNoInversion() {
-        let settings = ReversalSettings(mouseVertical: false, mouseHorizontal: false, trackpadVertical: false)
-        #expect(ScrollPolicy.inversion(for: .mouse, settings: settings).isNone)
-        #expect(ScrollPolicy.inversion(for: .trackpad, settings: settings).isNone)
+        let swapped = ReversalSettings(mouse: false, trackpad: true)
+        #expect(natural(.mouse, swapped) == systemSetting)
+        #expect(natural(.trackpad, swapped) == !systemSetting)
     }
 
     @Test("with(...) returns a new value and leaves the original unchanged")
     func withReturnsNewValueAndKeepsOriginal() {
         let original = ReversalSettings.defaults
-        let changed = original.with(trackpadVertical: true)
-        #expect(!original.trackpadVertical)
-        #expect(changed.trackpadVertical)
-        #expect(changed.mouseVertical == original.mouseVertical)
-        #expect(changed.mouseHorizontal == original.mouseHorizontal)
+        let changed = original.with(trackpad: true)
+        #expect(original == ReversalSettings(mouse: true, trackpad: false))
+        #expect(changed == ReversalSettings(mouse: true, trackpad: true))
+    }
+}
+
+struct DeviceTrackerTests {
+    private let wheel = InputEvent.scroll(hasGesturePhase: false, hasMomentumPhase: false)
+    private let gesture = InputEvent.scroll(hasGesturePhase: true, hasMomentumPhase: false)
+    private let momentum = InputEvent.scroll(hasGesturePhase: false, hasMomentumPhase: true)
+
+    @Test("Nothing is assumed before the first event")
+    func startsUnknown() {
+        #expect(DeviceTracker().device == nil)
+    }
+
+    @Test("Moving the pointer is enough to identify the device")
+    func movementIdentifiesDevice() {
+        var tracker = DeviceTracker()
+        #expect(tracker.handle(.pointerMoved(fromTouch: false), at: 0) == .mouse)
+        #expect(tracker.handle(.pointerMoved(fromTouch: true), at: 1) == .trackpad)
+    }
+
+    @Test("Scrolling identifies the device without any movement")
+    func scrollingIdentifiesDevice() {
+        var tracker = DeviceTracker()
+        #expect(tracker.handle(wheel, at: 0) == .mouse)
+        #expect(tracker.handle(gesture, at: 1) == .trackpad)
+        #expect(tracker.handle(wheel, at: 2) == .mouse)
+    }
+
+    @Test("Coasting momentum never changes the device")
+    func momentumIsNotUse() {
+        var tracker = DeviceTracker()
+        _ = tracker.handle(wheel, at: 0)
+        #expect(tracker.handle(momentum, at: 1) == .mouse)
+    }
+
+    @Test("Moving the mouse waits for trackpad momentum to finish")
+    func mouseMovementWaitsForMomentum() {
+        var tracker = DeviceTracker()
+        _ = tracker.handle(gesture, at: 0)
+        _ = tracker.handle(momentum, at: 0.1)
+        #expect(tracker.handle(.pointerMoved(fromTouch: false), at: 0.11) == .trackpad)
+        #expect(tracker.handle(.pointerMoved(fromTouch: false), at: 0.5) == .mouse)
+    }
+
+    @Test("Turning the wheel switches at once, even during momentum")
+    func wheelInterruptsMomentum() {
+        var tracker = DeviceTracker()
+        _ = tracker.handle(gesture, at: 0)
+        _ = tracker.handle(momentum, at: 0.1)
+        #expect(tracker.handle(wheel, at: 0.11) == .mouse)
     }
 }

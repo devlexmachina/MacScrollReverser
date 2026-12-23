@@ -4,9 +4,9 @@ import ScrollReverserCore
 /// Persists `ReversalSettings` and first-launch state in UserDefaults.
 struct SettingsStore {
     private enum Key {
-        static let mouseVertical = "mouseVertical"
-        static let mouseHorizontal = "mouseHorizontal"
-        static let trackpadVertical = "trackpadVertical"
+        // Names from version 1.0, kept so existing choices carry over.
+        static let mouse = "mouseVertical"
+        static let trackpad = "trackpadVertical"
         static let hasLaunchedBefore = "hasLaunchedBefore"
     }
 
@@ -16,25 +16,22 @@ struct SettingsStore {
         self.defaults = defaults
         let fallback = ReversalSettings.defaults
         defaults.register(defaults: [
-            Key.mouseVertical: fallback.mouseVertical,
-            Key.mouseHorizontal: fallback.mouseHorizontal,
-            Key.trackpadVertical: fallback.trackpadVertical,
+            Key.mouse: fallback.mouse,
+            Key.trackpad: fallback.trackpad,
             Key.hasLaunchedBefore: false,
         ])
     }
 
     func load() -> ReversalSettings {
         ReversalSettings(
-            mouseVertical: defaults.bool(forKey: Key.mouseVertical),
-            mouseHorizontal: defaults.bool(forKey: Key.mouseHorizontal),
-            trackpadVertical: defaults.bool(forKey: Key.trackpadVertical)
+            mouse: defaults.bool(forKey: Key.mouse),
+            trackpad: defaults.bool(forKey: Key.trackpad)
         )
     }
 
     func save(_ settings: ReversalSettings) {
-        defaults.set(settings.mouseVertical, forKey: Key.mouseVertical)
-        defaults.set(settings.mouseHorizontal, forKey: Key.mouseHorizontal)
-        defaults.set(settings.trackpadVertical, forKey: Key.trackpadVertical)
+        defaults.set(settings.mouse, forKey: Key.mouse)
+        defaults.set(settings.trackpad, forKey: Key.trackpad)
     }
 
     var hasLaunchedBefore: Bool { defaults.bool(forKey: Key.hasLaunchedBefore) }

@@ -4,95 +4,43 @@ import ScrollReverserCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, MenuActions {
     private static let logger = Logger(subsystem: "ScrollReverser", category: "App")
-    /// How often to re-check Accessibility (grant or revoke can happen any time).
-    private static let permissionPollInterval: TimeInterval = 1.5
 
     private let store = SettingsStore()
-    private var tap: ScrollEventTap?
+    private var switcher: ScrollDirectionSwitcher?
     private var menu: MenuController?
-    private var permissionTimer: Timer?
-    private var lastKnownPermission: Bool?
+    private var terminationSignals: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let settings = store.load()
-        tap = ScrollEventTap(settings: settings)
-        menu = MenuController(settings: settings, actions: self)
+        let switcher = ScrollDirectionSwitcher(settings: settings)
+        self.switcher = switcher
+        menu = MenuController(settings: settings, isSupported: switcher.isSupported, actions: self)
 
-        let isFirstLaunch = !store.hasLaunchedBefore
-        if isFirstLaunch {
+        if !store.hasLaunchedBefore {
             store.markLaunched()
             enableLaunchAtLoginOnFirstRun()
         }
-
-        if !AccessibilityPermission.isGranted {
-            if !isFirstLaunch { clearStaleAccessibilityEntry() }
-            askForAccessibility(isFirstLaunch: isFirstLaunch)
+        if !switcher.isSupported {
+            Self.logger.error("The live scroll direction switch is missing on this macOS version")
         }
-        syncPermissionState()
-        startPermissionPolling()
+        quitCleanlyOnSignals()
+        switcher.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        permissionTimer?.invalidate()
-        tap?.stop()
+        switcher?.stop()
     }
 
-    // MARK: - Permission
-
-    private func startPermissionPolling() {
-        permissionTimer = Timer.scheduledTimer(
-            timeInterval: Self.permissionPollInterval,
-            target: self,
-            selector: #selector(syncPermissionState),
-            userInfo: nil,
-            repeats: true
-        )
-    }
-
-    /// Starts the tap once allowed; stops it if access is revoked so input
-    /// never stalls behind a dead tap.
-    @objc private func syncPermissionState() {
-        let granted = AccessibilityPermission.isGranted
-        if granted {
-            if tap?.start() == false {
-                Self.logger.error("Permission granted but tap could not start")
-            }
-        } else {
-            tap?.stop()
+    /// `kill`/`killall` skip applicationWillTerminate, which would leave the
+    /// scroll direction flipped, so turn those signals into a normal quit.
+    private func quitCleanlyOnSignals() {
+        terminationSignals = [SIGTERM, SIGINT].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { NSApp.terminate(nil) }
+            source.resume()
+            return source
         }
-        if granted != lastKnownPermission {
-            Self.logger.info("Accessibility permission: \(granted ? "granted" : "missing", privacy: .public)")
-            lastKnownPermission = granted
-            menu?.refresh(settings: store.load(), hasPermission: granted)
-        }
-    }
-
-    /// An updated (re-signed) app no longer matches the Accessibility entry
-    /// granted to the previous build: System Settings shows it ON but macOS
-    /// refuses it. Dropping the stale entry lets the prompt add a fresh one.
-    private func clearStaleAccessibilityEntry() {
-        guard let bundleID = Bundle.main.bundleIdentifier else { return }
-        if !AccessibilityPermission.reset(bundleIdentifier: bundleID) {
-            Self.logger.error("Could not reset stale Accessibility entry")
-        }
-    }
-
-    private func askForAccessibility(isFirstLaunch: Bool) {
-        let title = isFirstLaunch ? "Welcome to ScrollReverser" : "ScrollReverser needs permission"
-        let choice = Alerts.show(
-            title: title,
-            message: """
-            To reverse mouse scrolling while keeping your trackpad natural, \
-            ScrollReverser needs Accessibility access.
-
-            Click Continue, then in System Settings ▸ Privacy & Security ▸ Accessibility \
-            turn ScrollReverser ON. It starts working right away — no restart needed.
-            """,
-            buttons: ["Continue", "Later"]
-        )
-        guard choice == .alertFirstButtonReturn else { return }
-        AccessibilityPermission.requestWithSystemPrompt()
-        AccessibilityPermission.openSettings()
     }
 
     // MARK: - Launch at login
@@ -109,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MenuActions {
 
     func menuDidChange(settings: ReversalSettings) {
         store.save(settings)
-        tap?.update(settings: settings)
+        switcher?.update(settings: settings)
     }
 
     func menuDidToggleLaunchAtLogin(_ enabled: Bool) {
@@ -142,17 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MenuActions {
         LoginItem.openLoginItemsSettings()
     }
 
-    func menuDidRequestAccessibilitySettings() {
-        if !AccessibilityPermission.isGranted {
-            AccessibilityPermission.requestWithSystemPrompt()
-        }
-        AccessibilityPermission.openSettings()
-    }
-
     func menuDidRequestUninstall() {
         Uninstaller.run(store: store) { [weak self] in
-            self?.permissionTimer?.invalidate()
-            self?.tap?.stop()
+            self?.switcher?.stop()
         }
     }
 }

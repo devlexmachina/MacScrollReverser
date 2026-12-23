@@ -1,26 +1,25 @@
 import AppKit
 import os
 
-/// Reverts everything the app set up: login item, Accessibility entry and
-/// stored preferences. The app never changes the system "Natural scrolling"
-/// setting, so quitting restores macOS scroll behaviour immediately.
+/// Reverts everything the app set up: scroll direction, login item and stored
+/// preferences, plus the Accessibility entry that version 1.0 asked for.
 enum Uninstaller {
     private static let logger = Logger(subsystem: "ScrollReverser", category: "Uninstall")
 
-    static func run(store: SettingsStore, stopTap: () -> Void) {
+    static func run(store: SettingsStore, stopReversing: () -> Void) {
         let choice = Alerts.show(
             title: "Uninstall ScrollReverser?",
             message: """
             This will stop scroll reversal, remove ScrollReverser from Login Items, \
-            remove its Accessibility permission, reset its preferences and move the \
-            app to the Trash. Your system scroll settings are left exactly as macOS has them.
+            reset its preferences and move the app to the Trash. Scrolling goes back to \
+            your own "Natural scrolling" setting.
             """,
             buttons: ["Uninstall", "Cancel"],
             style: .warning
         )
         guard choice == .alertFirstButtonReturn else { return }
 
-        stopTap()
+        stopReversing()
         let bundleID = Bundle.main.bundleIdentifier ?? "io.github.alexandru2882.ScrollReverser"
         let problems = revertSystemState(bundleID: bundleID, store: store)
         moveAppToTrash { trashProblem in
@@ -37,11 +36,22 @@ enum Uninstaller {
             logger.error("Login item removal failed: \(error.localizedDescription, privacy: .public)")
             problems.append("Login item: \(error.localizedDescription)")
         }
-        if !AccessibilityPermission.reset(bundleIdentifier: bundleID) {
-            problems.append("Accessibility entry: remove it manually in Privacy & Security ▸ Accessibility.")
-        }
+        removeLegacyAccessibilityEntry(bundleID: bundleID)
         store.resetAll(bundleIdentifier: bundleID)
         return problems
+    }
+
+    /// Version 1.0 needed Accessibility access; clear the entry if it is still there.
+    private static func removeLegacyAccessibilityEntry(bundleID: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        process.arguments = ["reset", "Accessibility", bundleID]
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            logger.error("tccutil failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private static func moveAppToTrash(completion: @escaping (String?) -> Void) {
